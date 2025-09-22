@@ -1,6 +1,7 @@
 
 import React, { useState, useEffect, useRef } from 'react';
 import wordCategories from '../data/wordCategories.json';
+import ttsService from '../services/ttsService.js';
 
 const WordCategories = () => {
   const [selectedCategory, setSelectedCategory] = useState(null);
@@ -10,84 +11,111 @@ const WordCategories = () => {
   const [showArabicTranslation, setShowArabicTranslation] = useState(false);
   const utteranceRef = useRef(null);
 
-  const handleSpeakWord = (word) => {
-    if ('speechSynthesis' in window) {
-      speechSynthesis.cancel(); // Stop any ongoing speech
-      setHighlightedLetterIndex(-1); // Reset highlighting
-      setIsPlaying(true);
+  const handleSpeakWord = async (word) => {
+    setHighlightedLetterIndex(-1); // Reset highlighting
+    setIsPlaying(true);
+    
+    try {
+      // Try Cloudflare MeloTTS first
+      await ttsService.speak(word.english, 'EN-US', 0.8);
+      setIsPlaying(false);
+    } catch (error) {
+      console.warn('Cloudflare TTS failed, falling back to browser TTS:', error);
       
-      const utterance = new SpeechSynthesisUtterance(word.english);
-      utterance.lang = 'en-US';
-      utterance.rate = 0.8;
-      utterance.pitch = 1.0;
-      utterance.volume = 0.9;
-      
-      utterance.onend = () => {
-        setHighlightedLetterIndex(-1);
+      // Fallback to Web Speech API
+      if ('speechSynthesis' in window) {
+        speechSynthesis.cancel(); // Stop any ongoing speech
+        
+        const utterance = new SpeechSynthesisUtterance(word.english);
+        utterance.lang = 'en-US';
+        utterance.rate = 0.8;
+        utterance.pitch = 1.0;
+        utterance.volume = 0.9;
+        
+        utterance.onend = () => {
+          setHighlightedLetterIndex(-1);
+          setIsPlaying(false);
+        };
+        
+        utterance.onerror = () => {
+          setHighlightedLetterIndex(-1);
+          setIsPlaying(false);
+        };
+        
+        window.speechSynthesis.speak(utterance);
+      } else {
         setIsPlaying(false);
-      };
-      
-      utterance.onerror = () => {
-        setHighlightedLetterIndex(-1);
-        setIsPlaying(false);
-      };
-      
-      window.speechSynthesis.speak(utterance);
-    } else {
-      alert("Speech synthesis not supported in this browser.");
+        alert("Speech synthesis not supported in this browser.");
+      }
     }
   };
 
-  const handleSpeakLetterByLetter = (word) => {
-    if ('speechSynthesis' in window) {
-      speechSynthesis.cancel(); // Stop any ongoing speech
-      setHighlightedLetterIndex(-1); // Reset highlighting
-      setIsPlaying(true);
+  const handleSpeakLetterByLetter = async (word) => {
+    setHighlightedLetterIndex(-1); // Reset highlighting
+    setIsPlaying(true);
+    
+    try {
+      // Try Cloudflare MeloTTS with highlighting first
+      await ttsService.speakWithHighlighting(
+        word.english, 
+        (index) => setHighlightedLetterIndex(index),
+        'EN-US',
+        0.7
+      );
+      setIsPlaying(false);
+    } catch (error) {
+      console.warn('Cloudflare TTS with highlighting failed, falling back to browser TTS:', error);
       
-      let charIndex = 0;
-      const speakNextLetter = () => {
-        if (charIndex < word.english.length) {
-          // Skip spaces and special characters
-          if (word.english[charIndex] === ' ' || /[^a-zA-Z]/.test(word.english[charIndex])) {
+      // Fallback to Web Speech API with manual highlighting
+      if ('speechSynthesis' in window) {
+        speechSynthesis.cancel(); // Stop any ongoing speech
+        
+        let charIndex = 0;
+        const speakNextLetter = () => {
+          if (charIndex < word.english.length) {
+            // Skip spaces and special characters
+            if (word.english[charIndex] === ' ' || /[^a-zA-Z]/.test(word.english[charIndex])) {
+              setHighlightedLetterIndex(charIndex);
+              setTimeout(() => {
+                charIndex++;
+                speakNextLetter();
+              }, 200);
+              return;
+            }
+            
             setHighlightedLetterIndex(charIndex);
-            setTimeout(() => {
+            const letterUtterance = new SpeechSynthesisUtterance(word.english[charIndex]);
+            letterUtterance.lang = 'en-US';
+            letterUtterance.rate = 0.6;
+            letterUtterance.pitch = 1.2;
+            letterUtterance.volume = 0.9;
+            
+            letterUtterance.onend = () => {
+              charIndex++;
+              setTimeout(() => {
+                speakNextLetter();
+              }, 300);
+            };
+            
+            letterUtterance.onerror = () => {
               charIndex++;
               speakNextLetter();
-            }, 200);
-            return;
-          }
-          
-          setHighlightedLetterIndex(charIndex);
-          const letterUtterance = new SpeechSynthesisUtterance(word.english[charIndex]);
-          letterUtterance.lang = 'en-US';
-          letterUtterance.rate = 0.6;
-          letterUtterance.pitch = 1.2;
-          letterUtterance.volume = 0.9;
-          
-          letterUtterance.onend = () => {
-            charIndex++;
+            };
+            
+            window.speechSynthesis.speak(letterUtterance);
+          } else {
+            setHighlightedLetterIndex(-1);
+            // After spelling, pronounce the whole word
             setTimeout(() => {
-              speakNextLetter();
-            }, 300);
-          };
-          
-          letterUtterance.onerror = () => {
-            charIndex++;
-            speakNextLetter();
-          };
-          
-          window.speechSynthesis.speak(letterUtterance);
-        } else {
-          setHighlightedLetterIndex(-1);
-          // After spelling, pronounce the whole word
-          setTimeout(() => {
-            handleSpeakWord(word);
-          }, 500);
-        }
-      };
-      speakNextLetter();
-    } else {
-      alert("Speech synthesis not supported in this browser.");
+              handleSpeakWord(word);
+            }, 500);
+          }
+        };
+        speakNextLetter();
+      } else {
+        setIsPlaying(false);
+        alert("Speech synthesis not supported in this browser.");
+      }
     }
   };
 

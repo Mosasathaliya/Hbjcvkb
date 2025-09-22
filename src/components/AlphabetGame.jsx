@@ -3,6 +3,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { Button } from '@/components/ui/button.jsx';
 import { Card, CardContent } from '@/components/ui/card.jsx';
 import { Volume2, SkipForward, SkipBack, Play, Pause, Star, Heart, Sparkles } from 'lucide-react';
+import ttsService from '../services/ttsService.js';
 import '../App.css';
 
 // Alphabet data with example words
@@ -89,31 +90,40 @@ const AlphabetGame = () => {
     showEncouragementMessage();
   };
 
-  const playSound = () => {
+  const playSound = async () => {
     setIsPlaying(true);
     
-    // Use Web Speech API for pronunciation
-    if ('speechSynthesis' in window) {
-      // Cancel any ongoing speech
-      speechSynthesis.cancel();
+    try {
+      // Try Cloudflare MeloTTS first
+      const textToSpeak = `${currentLetter.letter}. ${currentLetter.word}`;
+      await ttsService.speak(textToSpeak, 'EN-US', 0.8);
+      setIsPlaying(false);
+    } catch (error) {
+      console.warn('Cloudflare TTS failed, falling back to browser TTS:', error);
       
-      const utterance = new SpeechSynthesisUtterance(`${currentLetter.letter}. ${currentLetter.word}`);
-      utterance.rate = 0.6;
-      utterance.pitch = 1.3;
-      utterance.volume = 0.8;
-      
-      utterance.onend = () => {
-        setIsPlaying(false);
-      };
-      
-      utterance.onerror = () => {
-        setIsPlaying(false);
-      };
-      
-      speechSynthesis.speak(utterance);
-    } else {
-      // Fallback for browsers without speech synthesis
-      setTimeout(() => setIsPlaying(false), 1500);
+      // Fallback to Web Speech API
+      if ('speechSynthesis' in window) {
+        // Cancel any ongoing speech
+        speechSynthesis.cancel();
+        
+        const utterance = new SpeechSynthesisUtterance(`${currentLetter.letter}. ${currentLetter.word}`);
+        utterance.rate = 0.6;
+        utterance.pitch = 1.3;
+        utterance.volume = 0.8;
+        
+        utterance.onend = () => {
+          setIsPlaying(false);
+        };
+        
+        utterance.onerror = () => {
+          setIsPlaying(false);
+        };
+        
+        speechSynthesis.speak(utterance);
+      } else {
+        // Final fallback
+        setTimeout(() => setIsPlaying(false), 1500);
+      }
     }
     
     // Show celebration effect
